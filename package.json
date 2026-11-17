@@ -1,7 +1,7 @@
 {
   "name": "opencode-elm-models",
-  "version": "0.3.1",
-  "description": "OpenCode V1 provider plugin for University of Edinburgh ELM-hosted models.",
+  "version": "0.4.0",
+  "description": "OpenCode V2 provider plugin for University of Edinburgh ELM-hosted models.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -40,15 +40,15 @@
   "author": "EDINA, University of Edinburgh",
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.19.0"
   },
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
-    "@opencode-ai/plugin": "^1.18.16"
-  },
   "devDependencies": {
     "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.3.0"
   }
 }

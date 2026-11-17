@@ -1,91 +1,98 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Host } from '@opencode/plugin/host';
 
-import {
-  ElmModelsPlugin,
-} from '../dist/index.js';
+import plugin, { ElmModelsPlugin } from '../dist/index.js';
 import {
   ELM_API_BASE_URL,
   ELM_PROVIDER_ID,
   ELM_QWEN_MODEL_ID,
   ELM_MISTRAL_MODEL_ID,
-  applyElmProvider,
 } from '../dist/provider.js';
 
-test('exports an OpenCode V1 plugin with ELM API-key authentication', async () => {
-  const hooks = await ElmModelsPlugin({});
-  assert.equal(hooks.auth.provider, ELM_PROVIDER_ID);
-  assert.deepEqual(hooks.auth.methods, [{ type: 'api', label: 'ELM API key' }]);
-  assert.equal(typeof hooks.config, 'function');
-});
-
-test('adds the production ELM Qwen provider', () => {
-  const config = {};
-  applyElmProvider(config);
-
-  assert.equal(config.provider.openai.options.baseURL, ELM_API_BASE_URL);
-
-  const provider = config.provider[ELM_PROVIDER_ID];
-  assert.equal(provider.npm, '@ai-sdk/openai-compatible');
-  assert.equal(provider.name, 'University of Edinburgh ELM');
-  assert.deepEqual(provider.env, ['ELM_API_KEY']);
-  assert.equal(provider.options.baseURL, ELM_API_BASE_URL);
-
-  const qwen = provider.models[ELM_QWEN_MODEL_ID];
-  assert.equal(qwen.name, 'Qwen 3.5 397B');
-  assert.equal(qwen.reasoning, true);
-  assert.deepEqual(qwen.interleaved, { field: 'reasoning' });
-  assert.deepEqual(qwen.modalities.input, ['text', 'image']);
-  assert.deepEqual(qwen.limit, { context: 262144, output: 81920 });
-
-  const mistral = provider.models[ELM_MISTRAL_MODEL_ID];
-  assert.equal(mistral.name, 'Mistral 4 Small 119B');
-  assert.equal(mistral.reasoning, true);
-  assert.deepEqual(mistral.variants, {
-    low: { disabled: true },
-    medium: { disabled: true },
-  });
-  assert.deepEqual(mistral.interleaved, { field: 'reasoning' });
-  assert.deepEqual(mistral.modalities.input, ['text', 'image']);
-  assert.deepEqual(mistral.limit, { context: 262144, output: 81920 });
-});
-
-test('preserves other providers and lets user configuration override defaults', () => {
-  const config = {
+async function setup() {
+  const providers = [];
+  const methods = [];
+  const integration = { id: ELM_PROVIDER_ID, name: ELM_PROVIDER_ID };
+  let providerTransform;
+  let integrationTransform;
+  await plugin.setup({
     provider: {
-      other: {
-        name: 'Other provider',
-        models: {},
-      },
-      openai: {
-        options: {
-          baseURL: 'http://localhost:8080/openai/v1',
-        },
-      },
-      elm: {
-        options: {
-          baseURL: 'http://localhost:8080/v1',
-          customOption: true,
-        },
-        models: {
-          [ELM_QWEN_MODEL_ID]: {
-            name: 'Local display name',
-          },
-          'future/model': {
-            name: 'Future model',
-          },
-        },
+      async transform(callback) {
+        providerTransform = callback;
+        callback({ add: (entry) => providers.push(entry) });
       },
     },
-  };
+    integration: {
+      async transform(callback) {
+        integrationTransform = callback;
+        callback({
+          update(id, update) {
+            assert.equal(id, integration.id);
+            update(integration);
+          },
+          method: { update: (entry) => methods.push(entry) },
+        });
+      },
+    },
+  });
+  return { providers, methods, integration, providerTransform, integrationTransform };
+}
 
-  applyElmProvider(config);
+test('default-exports a v2 plugin that registers provider and integration transforms', async () => {
+  assert.equal(plugin, ElmModelsPlugin);
+  assert.equal(plugin.id, 'opencode-elm-models');
+  const { providers, methods, integration } = await setup();
+  assert.equal(providers.length, 1);
+  assert.equal(integration.name, 'University of Edinburgh ELM');
+  assert.deepEqual(methods, [
+    { integrationID: ELM_PROVIDER_ID, method: { type: 'key', label: 'ELM API key' } },
+    { integrationID: ELM_PROVIDER_ID, method: { type: 'env', names: ['ELM_API_KEY'] } },
+  ]);
+});
 
-  assert.equal(config.provider.other.name, 'Other provider');
-  assert.equal(config.provider.openai.options.baseURL, 'http://localhost:8080/openai/v1');
-  assert.equal(config.provider.elm.options.baseURL, 'http://localhost:8080/v1');
-  assert.equal(config.provider.elm.options.customOption, true);
-  assert.equal(config.provider.elm.models[ELM_QWEN_MODEL_ID].name, 'Local display name');
-  assert.equal(config.provider.elm.models[ELM_QWEN_MODEL_ID].reasoning, true);
-  assert.equal(config.provider.elm.models['future/model'].name, 'Future model');
+test('OpenCode v2 resolves and loads the package server entrypoint', async () => {
+  const directory = fileURLToPath(new URL('..', import.meta.url));
+  const { server } = Host.resolve({ directory });
+  assert.ok(server?.endsWith('/dist/index.js'));
+  const loaded = await Host.load(server);
+  assert.equal(loaded.default.id, 'opencode-elm-models');
+  assert.equal(typeof loaded.default.setup, 'function');
+});
+
+test('registers both ELM models using the native v2 compatible runtime', async () => {
+  const { providers: [{ info, models }] } = await setup();
+  assert.equal(info.id, 'elm');
+  assert.equal(info.name, 'University of Edinburgh ELM');
+  assert.equal(info.integrationID, 'elm');
+  assert.equal(info.activation, 'auto');
+  assert.equal(info.package, '@opencode/ai/providers/openai-compatible');
+  assert.deepEqual(info.settings, { baseURL: ELM_API_BASE_URL });
+  assert.deepEqual(models.map(({ id, name }) => ({ id, name })), [
+    { id: ELM_QWEN_MODEL_ID, name: 'Qwen 3.5 397B' },
+    { id: ELM_MISTRAL_MODEL_ID, name: 'Mistral 4 Small 119B' },
+  ]);
+  for (const model of models) {
+    assert.equal(model.providerID, 'elm');
+    assert.equal(model.modelID, model.id);
+    assert.equal(model.enabled, true);
+    assert.deepEqual(model.compatibility, { reasoningField: 'reasoning' });
+    assert.deepEqual(model.capabilities, { tools: true, input: ['text', 'image'], output: ['text'] });
+    assert.deepEqual(model.limit, { context: 262144, output: 81920 });
+    // Do not advertise unsupported reasoning-effort controls for the ELM endpoints.
+    assert.deepEqual(model.variants, []);
+  }
+});
+
+test('provider transforms replay with fresh defaults after an owned copy is edited', async () => {
+  const { providers, providerTransform } = await setup();
+  providers[0].info.settings.baseURL = 'http://localhost:8080/v1';
+  providers[0].models[0].limit.context = 1000;
+  providers[0].models[0].capabilities.input.push('audio');
+  const replay = [];
+  providerTransform({ add: (entry) => replay.push(entry) });
+  assert.equal(replay[0].info.settings.baseURL, ELM_API_BASE_URL);
+  assert.equal(replay[0].models[0].limit.context, 262144);
+  assert.deepEqual(replay[0].models[0].capabilities.input, ['text', 'image']);
 });
